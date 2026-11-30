@@ -63,6 +63,8 @@ public class SpatialViewerDatasetService  {
 		}
 	}
 
+    public record LoadResult(int indexed, int failed, List<String> errors) {}
+
 	@Autowired
 	public SpatialViewerDatasetService(
             SpatialViewerExternalLinkRepository externalLinkRepo,
@@ -185,17 +187,16 @@ public class SpatialViewerDatasetService  {
                 new HttpEntity<>(settings, createHeaders), String.class);
     }
 
-    public List<JsonNode> loadElasticsearch() throws Exception {
+    public LoadResult loadElasticsearch() throws Exception {
         List<SpatialViewerDataset> datasets = getSpatialViewerDataset();
         recreateIndex();
-        System.out.println(elasticsearchHost + indexName);
         HttpHeaders headers = new HttpHeaders();
         headers.set("Authorization", "ApiKey " + esApiKey);
         headers.setContentType(MediaType.parseMediaType("application/x-ndjson"));
-        List<JsonNode> responses = new ArrayList<>();
+        List<String> errors = new ArrayList<>();
+        int indexed = 0;
 
         ObjectMapper mapper = new ObjectMapper();
-        List<String> errors = new ArrayList<>();
         final int batchSize = 500;
 
         for (int start = 0; start < datasets.size(); start += batchSize) {
@@ -221,13 +222,13 @@ public class SpatialViewerDatasetService  {
                     if (result.has("error")) {
                         errors.add(result.path("_id").asText() + ": "
                                 + result.path("error").path("reason").asText());
+                    } else {
+                        indexed++;
                     }
                 }
             }
-            Collections.addAll(responses, response);
-
         }
-        return responses;
+        return new LoadResult(indexed, errors.size(), errors);
     }
 
 }
