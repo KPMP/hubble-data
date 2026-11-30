@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
@@ -156,9 +157,37 @@ public class SpatialViewerDatasetService  {
 		return responses;
 	}
 
+    private void recreateIndex() {
+        String indexUrl = elasticsearchHost + "/" + indexName;
+
+        HttpHeaders deleteHeaders = new HttpHeaders();
+        deleteHeaders.set("Authorization", "ApiKey " + esApiKey);
+
+        restTemplate.exchange(indexUrl + "?ignore_unavailable=true", HttpMethod.DELETE,
+                new HttpEntity<>(deleteHeaders), String.class);
+
+        HttpHeaders createHeaders = new HttpHeaders();
+        createHeaders.set("Authorization", "ApiKey " + esApiKey);
+        createHeaders.setContentType(MediaType.APPLICATION_JSON);
+
+        String settings = """
+        {
+          "mappings": {
+            "dynamic_templates": [
+              { "strings_as_keyword": {
+                  "match_mapping_type": "string",
+                  "mapping": { "type": "keyword" } } }
+            ]
+          }
+        }""";
+
+        restTemplate.exchange(indexUrl, HttpMethod.PUT,
+                new HttpEntity<>(settings, createHeaders), String.class);
+    }
+
     public List<String> loadElasticsearch() throws Exception {
         List<SpatialViewerDataset> datasets = getSpatialViewerDataset();
-
+        recreateIndex();
         System.out.println(elasticsearchHost + indexName);
         HttpHeaders headers = new HttpHeaders();
         headers.set("Authorization", "ApiKey " + esApiKey);
