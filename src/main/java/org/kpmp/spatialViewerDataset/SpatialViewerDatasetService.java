@@ -34,11 +34,11 @@ public class SpatialViewerDatasetService  {
     private String recentlyReleasedDate;
 	private RestTemplate restTemplate;
 	private Environment env;
-    @Value("elasticsearch.host")
+    @Value("${elasticsearch.host}")
     private String elasticsearchHost;
     @Value("${elasticsearch.index.name}")
     private String indexName;
-    @Value("elasticsearch.api-key")
+    @Value("${elasticsearch.api-key}")
     private String esApiKey;
 
 	public static class ESResponse {
