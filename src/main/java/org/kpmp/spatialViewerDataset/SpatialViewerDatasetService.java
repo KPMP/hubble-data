@@ -34,10 +34,12 @@ public class SpatialViewerDatasetService  {
     private String recentlyReleasedDate;
 	private RestTemplate restTemplate;
 	private Environment env;
-    @Value("${elasticsearch.host}")
+    @Value("elasticsearch.host")
     private String elasticsearchHost;
     @Value("${elasticsearch.index.name}")   // point this at the alias, e.g. atlas-repository
     private String indexName;
+    @Value("elasticsearch.api-key")
+    private String esApiKey;
 
 	public static class ESResponse {
 		String id;
@@ -158,7 +160,7 @@ public class SpatialViewerDatasetService  {
         List<SpatialViewerDataset> datasets = getSpatialViewerDataset();
 
         HttpHeaders headers = new HttpHeaders();
-        headers.set("Authorization", "ApiKey " + env.getProperty("ES_API_KEY"));
+        headers.set("Authorization", "ApiKey " + esApiKey);
         headers.setContentType(MediaType.parseMediaType("application/x-ndjson"));
 
         ObjectMapper mapper = new ObjectMapper();
