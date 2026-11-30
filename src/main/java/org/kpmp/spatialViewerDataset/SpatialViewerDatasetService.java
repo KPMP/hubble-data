@@ -1,6 +1,7 @@
 package org.kpmp.spatialViewerDataset;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpEntity;
@@ -61,8 +62,8 @@ public class SpatialViewerDatasetService  {
 
 	@Autowired
 	public SpatialViewerDatasetService(
-		 SpatialViewerExternalLinkRepository externalLinkRepo,
-		 SpatialViewerFileDatasetRepository fileRepo, RestTemplate restTemplate, Environment env) {
+            SpatialViewerExternalLinkRepository externalLinkRepo,
+            SpatialViewerFileDatasetRepository fileRepo, @Qualifier("esRestTemplate") RestTemplate restTemplate, Environment env) {
 		this.externalLinkRepo = externalLinkRepo;
 		this.fileRepo = fileRepo;
 		this.restTemplate = restTemplate;
