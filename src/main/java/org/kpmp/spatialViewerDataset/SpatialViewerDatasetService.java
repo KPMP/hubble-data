@@ -185,13 +185,14 @@ public class SpatialViewerDatasetService  {
                 new HttpEntity<>(settings, createHeaders), String.class);
     }
 
-    public List<String> loadElasticsearch() throws Exception {
+    public List<JsonNode> loadElasticsearch() throws Exception {
         List<SpatialViewerDataset> datasets = getSpatialViewerDataset();
         recreateIndex();
         System.out.println(elasticsearchHost + indexName);
         HttpHeaders headers = new HttpHeaders();
         headers.set("Authorization", "ApiKey " + esApiKey);
         headers.setContentType(MediaType.parseMediaType("application/x-ndjson"));
+        List<JsonNode> responses = new ArrayList<>();
 
         ObjectMapper mapper = new ObjectMapper();
         List<String> errors = new ArrayList<>();
@@ -223,8 +224,10 @@ public class SpatialViewerDatasetService  {
                     }
                 }
             }
+            Collections.addAll(responses, response);
+
         }
-        return errors;
+        return responses;
     }
 
 }
