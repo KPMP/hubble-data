@@ -216,15 +216,13 @@ public class SpatialViewerDatasetService  {
                     new HttpEntity<>(body.toString(), headers),
                     JsonNode.class);
 
-            if (response.path("errors").asBoolean()) {
-                for (JsonNode item : response.path("items")) {
-                    JsonNode result = item.path("index");
-                    if (result.has("error")) {
-                        errors.add(result.path("_id").asText() + ": "
-                                + result.path("error").path("reason").asText());
-                    } else {
-                        indexed++;
-                    }
+            for (JsonNode item : response.path("items")) {
+                JsonNode result = item.path("index");
+                if (result.has("error")) {
+                    errors.add(result.path("_id").asText() + ": "
+                            + result.path("error").path("reason").asText());
+                } else {
+                    indexed++;
                 }
             }
         }
