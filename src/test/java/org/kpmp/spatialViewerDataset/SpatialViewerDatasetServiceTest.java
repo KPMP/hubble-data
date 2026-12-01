@@ -129,4 +129,6 @@ public class SpatialViewerDatasetServiceTest {
 		JsonMapper jsonMapper = JsonMapper.builder().build();
 		assertEquals(jsonMapper.readTree(expectedJson), jsonMapper.readTree((String) actualEntity.getBody()));
 	}
+
+
 }
