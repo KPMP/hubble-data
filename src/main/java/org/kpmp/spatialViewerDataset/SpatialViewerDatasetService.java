@@ -1,13 +1,16 @@
 package org.kpmp.spatialViewerDataset;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
@@ -32,6 +35,12 @@ public class SpatialViewerDatasetService  {
     private String recentlyReleasedDate;
 	private RestTemplate restTemplate;
 	private Environment env;
+    @Value("${elasticsearch.host}")
+    private String elasticsearchHost;
+    @Value("${elasticsearch.index.name}")
+    private String indexName;
+    @Value("${elasticsearch.api-key}")
+    private String esApiKey;
 
 	public static class ESResponse {
 		String id;
@@ -54,10 +63,12 @@ public class SpatialViewerDatasetService  {
 		}
 	}
 
+    public record LoadResult(int indexed, int failed, List<String> errors) {}
+
 	@Autowired
 	public SpatialViewerDatasetService(
-		 SpatialViewerExternalLinkRepository externalLinkRepo,
-		 SpatialViewerFileDatasetRepository fileRepo, RestTemplate restTemplate, Environment env) {
+            SpatialViewerExternalLinkRepository externalLinkRepo,
+            SpatialViewerFileDatasetRepository fileRepo, @Qualifier("esRestTemplate") RestTemplate restTemplate, Environment env) {
 		this.externalLinkRepo = externalLinkRepo;
 		this.fileRepo = fileRepo;
 		this.restTemplate = restTemplate;
@@ -147,5 +158,75 @@ public class SpatialViewerDatasetService  {
 		}
 		return responses;
 	}
+
+    private void recreateIndex() {
+        String indexUrl = elasticsearchHost + "/" + indexName;
+
+        HttpHeaders deleteHeaders = new HttpHeaders();
+        deleteHeaders.set("Authorization", "ApiKey " + esApiKey);
+
+        restTemplate.exchange(indexUrl + "?ignore_unavailable=true", HttpMethod.DELETE,
+                new HttpEntity<>(deleteHeaders), String.class);
+
+        HttpHeaders createHeaders = new HttpHeaders();
+        createHeaders.set("Authorization", "ApiKey " + esApiKey);
+        createHeaders.setContentType(MediaType.APPLICATION_JSON);
+
+        String settings = """
+        {
+          "mappings": {
+            "dynamic_templates": [
+              { "strings_as_keyword": {
+                  "match_mapping_type": "string",
+                  "mapping": { "type": "keyword" } } }
+            ]
+          }
+        }""";
+
+        restTemplate.exchange(indexUrl, HttpMethod.PUT,
+                new HttpEntity<>(settings, createHeaders), String.class);
+    }
+
+    public LoadResult loadElasticsearch() throws Exception {
+        List<SpatialViewerDataset> datasets = getSpatialViewerDataset();
+        recreateIndex();
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("Authorization", "ApiKey " + esApiKey);
+        headers.setContentType(MediaType.parseMediaType("application/x-ndjson"));
+        List<String> errors = new ArrayList<>();
+        int indexed = 0;
+
+        ObjectMapper mapper = new ObjectMapper();
+        final int batchSize = 500;
+
+        for (int start = 0; start < datasets.size(); start += batchSize) {
+            List<SpatialViewerDataset> batch =
+                    datasets.subList(start, Math.min(start + batchSize, datasets.size()));
+
+            StringBuilder body = new StringBuilder();
+            for (SpatialViewerDataset doc : batch) {
+                body.append(mapper.writeValueAsString(
+                                Map.of("index", Map.of("_index", indexName, "_id", java.util.UUID.randomUUID().toString()))))
+                        .append('\n');
+                body.append(mapper.writeValueAsString(doc)).append('\n');
+            }
+
+            JsonNode response = restTemplate.postForObject(
+                    elasticsearchHost + "/_bulk",
+                    new HttpEntity<>(body.toString(), headers),
+                    JsonNode.class);
+
+            for (JsonNode item : response.path("items")) {
+                JsonNode result = item.path("index");
+                if (result.has("error")) {
+                    errors.add(result.path("_id").asText() + ": "
+                            + result.path("error").path("reason").asText());
+                } else {
+                    indexed++;
+                }
+            }
+        }
+        return new LoadResult(indexed, errors.size(), errors);
+    }
 
 }

@@ -1,132 +1,383 @@
 package org.kpmp.spatialViewerDataset;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
-import org.json.JSONException;
-import org.junit.jupiter.api.AfterEach;
+import java.util.Set;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
-import org.mockito.MockitoAnnotations;
+import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.core.env.Environment;
-import org.springframework.http.HttpEntity;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
+import org.springframework.http.*;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestTemplate;
-import tools.jackson.databind.json.JsonMapper;
 
-public class SpatialViewerDatasetServiceTest {
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
-	@Mock
-	private SpatialViewerFileDatasetRepository fileRepo;
-	@Mock
-	private SpatialViewerExternalLinkRepository externalLinkRepo;
+@ExtendWith(MockitoExtension.class)
+class SpatialViewerDatasetServiceTest {
 
-	@Mock
-	private RestTemplate restTemplate;
+    private static final String HOST = "https://es-test:9200";
+    private static final String INDEX = "test-index";
+    private static final String API_KEY = "test-key";
+    private static final String RELEASE_DATE = "Jan 2026";
+    private static final String INDEX_URL = HOST + "/" + INDEX;
+    private static final String DELETE_URL = INDEX_URL + "?ignore_unavailable=true";
+    private static final String BULK_URL = HOST + "/_bulk";
 
-	@Mock
-	Environment env;
+    private final ObjectMapper mapper = new ObjectMapper();
 
-  
-	private SpatialViewerDatasetService service;
+    @Mock private SpatialViewerExternalLinkRepository externalLinkRepo;
+    @Mock private SpatialViewerFileDatasetRepository fileRepo;
+    @Mock private RestTemplate restTemplate;
+    @Mock private Environment env;
 
-	@BeforeEach
-	public void setUp() throws Exception {
-		MockitoAnnotations.openMocks(this);
-		service = new SpatialViewerDatasetService(externalLinkRepo, fileRepo, restTemplate, env);
-		ReflectionTestUtils.setField(service, "enterpriseSearchHost", "host");
-		ReflectionTestUtils.setField(service, "enterpriseSearchEngineName", "search-engine");
-        ReflectionTestUtils.setField(service, "recentlyReleasedDate", "release-date");
-	}
+    private SpatialViewerDatasetService service;
 
-  @AfterEach
-	public void tearDown() throws Exception {
-		MockitoAnnotations.openMocks(this).close();
-		service = null;
-	}
+    @BeforeEach
+    void setUp() {
+        service = spy(new SpatialViewerDatasetService(externalLinkRepo, fileRepo, restTemplate, env));
+        ReflectionTestUtils.setField(service, "elasticsearchHost", HOST);
+        ReflectionTestUtils.setField(service, "indexName", INDEX);
+        ReflectionTestUtils.setField(service, "esApiKey", API_KEY);
+        ReflectionTestUtils.setField(service, "recentlyReleasedDate", RELEASE_DATE);
+    }
 
-	@Test
-	public void testGetSpatialViewerDataset() throws JSONException, Exception {
-    List<SpatialViewerDataset> expectedResult = new ArrayList<>();
-		assertEquals(expectedResult, service.getSpatialViewerDataset());
-	}
+    @Test
+    void returnsEmptyListWhenBothRepositoriesAreEmpty() throws Exception {
+        assertThat(service.getSpatialViewerDataset()).isEmpty();
+    }
 
-	@Test
-	public void testGetSpatialViewerExternalLink() throws JSONException, Exception {
-    List<SpatialViewerDataset> expectedResult = new ArrayList<>();
-		assertEquals(expectedResult, service.getSpatialViewerExternalLink());
-	}
+    @Test
+    void combinesFilesAndExternalLinks() throws Exception {
+        SpatialViewerFileDataset file = file("file-1", "1.00");
+        SpatialViewerExternalLinkDataset link = link("http://link-1", "1.00");
+        when(fileRepo.findAll()).thenReturn(List.of(file));
+        when(externalLinkRepo.findAll()).thenReturn(List.of(link));
 
-	@Test
-	public void testGetSpatialViewerFileDataset() throws JSONException, Exception {
-    List<SpatialViewerDataset> expectedResult = new ArrayList<>();
-		assertEquals(expectedResult, service.getSpatialViewerFileDataset());
-	}
+        List<SpatialViewerDataset> result = service.getSpatialViewerDataset();
 
-	@Test
-	public void testLoadEnterpriseSearch() throws JSONException, Exception {
-		when(env.getProperty("ES_API_TOKEN")).thenReturn("TOKEN");
-		HttpHeaders headers = new HttpHeaders();
-		headers.set("Authorization", "Bearer "+ "TOKEN");
-		headers.setContentType(MediaType.APPLICATION_JSON);
+        assertThat(result).containsExactlyInAnyOrder(file, link);
+    }
 
-		ArrayList<SpatialViewerDataset> results = new ArrayList<>();
-		List<SpatialViewerExternalLinkDataset> expectedResult1 = new ArrayList<>();
-		List<SpatialViewerFileDataset> expectedResult2 = new ArrayList<>();
-		SpatialViewerExternalLinkDataset spatialViewerDataset1 = new SpatialViewerExternalLinkDataset();
-		spatialViewerDataset1.setParticipantId(123);
-		spatialViewerDataset1.setRedcapId("123-456");
-		spatialViewerDataset1.setExternalLink("11");
-		SpatialViewerExternalLinkDataset spatialViewerDataset2 = new SpatialViewerExternalLinkDataset();
-		spatialViewerDataset2.setParticipantId(345);
-		spatialViewerDataset2.setRedcapId("345-456");
-		spatialViewerDataset2.setExternalLink("55");
-		SpatialViewerFileDataset spatialViewerDataset3 = new SpatialViewerFileDataset();
-        spatialViewerDataset3.setDlFileId("DlFileId");
-        spatialViewerDataset3.setReleaseVersion(new BigDecimal("45.0"));
-		spatialViewerDataset3.setParticipantId(456);
-		spatialViewerDataset3.setRedcapId("456-456");
-		spatialViewerDataset3.setFileId(444);
-		SpatialViewerFileDataset spatialViewerDataset4 = new SpatialViewerFileDataset();
-        spatialViewerDataset4.setReleaseVersion(new BigDecimal("34.0"));
-        spatialViewerDataset4.setDlFileId("DlFileId2");
-		spatialViewerDataset4.setParticipantId(566);
-		spatialViewerDataset4.setRedcapId("566-456");
-		spatialViewerDataset4.setFileId(888);
-		expectedResult1.add(spatialViewerDataset1);
-		expectedResult1.add(spatialViewerDataset2);
-		expectedResult2.add(spatialViewerDataset3);
-		expectedResult2.add(spatialViewerDataset4);
-        when(fileRepo.max()).thenReturn(new BigDecimal("34.0"));
-		when(externalLinkRepo.findAll()).thenReturn(expectedResult1);
-		when(fileRepo.findAll()).thenReturn(expectedResult2);
-		results.addAll(expectedResult1);
-		results.addAll(expectedResult2);
-        String expectedJson = "[{\"externallink\":\"11\",\"configtype\":null,\"imagetype\":\"\",\"datatype\":null,\"spectracksampleid\":null,\"redcapid\":\"123-456\",\"participantid\":123,\"age\":null,\"protocol\":null,\"sampletype\":null,\"sex\":null,\"tissuesource\":null,\"enrollmentcategory\":null,\"primaryadjudicatedcategory\":null,\"kdigostage\":null,\"baselineegfr\":null,\"proteinuria\":null,\"a1c\":null,\"albuminuria\":null,\"diabeteshistory\":null,\"diabetesduration\":null,\"hypertensionduration\":null,\"hypertensionhistory\":null,\"onraasblockade\":null,\"race\":null,\"releaseversion\":null,\"participant_id_sort\":123456,\"image_type_sort\":\"\",\"dlfileid\":null,\"relatedfiles\":[]},{\"externallink\":\"55\",\"configtype\":null,\"imagetype\":\"\",\"datatype\":null,\"spectracksampleid\":null,\"redcapid\":\"345-456\",\"participantid\":345,\"age\":null,\"protocol\":null,\"sampletype\":null,\"sex\":null,\"tissuesource\":null,\"enrollmentcategory\":null,\"primaryadjudicatedcategory\":null,\"kdigostage\":null,\"baselineegfr\":null,\"proteinuria\":null,\"a1c\":null,\"albuminuria\":null,\"diabeteshistory\":null,\"diabetesduration\":null,\"hypertensionduration\":null,\"hypertensionhistory\":null,\"onraasblockade\":null,\"race\":null,\"releaseversion\":null,\"participant_id_sort\":345456,\"image_type_sort\":\"\",\"dlfileid\":null,\"relatedfiles\":[]},{\"externallink\":null,\"configtype\":null,\"imagetype\":\"\",\"datatype\":null,\"spectracksampleid\":null,\"redcapid\":\"456-456\",\"participantid\":456,\"age\":null,\"protocol\":null,\"sampletype\":null,\"sex\":null,\"tissuesource\":null,\"enrollmentcategory\":null,\"primaryadjudicatedcategory\":null,\"kdigostage\":null,\"baselineegfr\":null,\"proteinuria\":null,\"a1c\":null,\"albuminuria\":null,\"diabeteshistory\":null,\"diabetesduration\":null,\"hypertensionduration\":null,\"hypertensionhistory\":null,\"onraasblockade\":null,\"race\":null,\"releaseversion\":null,\"participant_id_sort\":456456,\"image_type_sort\":\"\",\"dlfileid\":\"DlFileId\",\"relatedfiles\":null,\"fileid\":444,\"filename\":null,\"packageid\":null,\"filesize\":null,\"level\":null,\"file_name_sort\":null,\"spatialviewerdataset\":null},{\"externallink\":null,\"configtype\":null,\"imagetype\":\"\",\"datatype\":null,\"spectracksampleid\":null,\"redcapid\":\"566-456\",\"participantid\":566,\"age\":null,\"protocol\":null,\"sampletype\":null,\"sex\":null,\"tissuesource\":null,\"enrollmentcategory\":null,\"primaryadjudicatedcategory\":null,\"kdigostage\":null,\"baselineegfr\":null,\"proteinuria\":null,\"a1c\":null,\"albuminuria\":null,\"diabeteshistory\":null,\"diabetesduration\":null,\"hypertensionduration\":null,\"hypertensionhistory\":null,\"onraasblockade\":null,\"race\":null,\"releaseversion\":\"Recently Released - release-date\",\"participant_id_sort\":566456,\"image_type_sort\":\"\",\"dlfileid\":\"DlFileId2\",\"relatedfiles\":null,\"fileid\":888,\"filename\":null,\"packageid\":null,\"filesize\":null,\"level\":null,\"file_name_sort\":null,\"spatialviewerdataset\":null}]";
-		HttpEntity<Object> entity = new HttpEntity<>(expectedJson, headers);
-		SpatialViewerDatasetService.ESResponse[] esResponses = {new SpatialViewerDatasetService.ESResponse()};
-		when(restTemplate.postForObject(anyString(), any(), any(Class.class))).thenReturn(esResponses);
-		service.loadEnterpriseSearch();
-		ArgumentCaptor<Object> requestCaptor = ArgumentCaptor.forClass(Object.class);
-		verify(restTemplate).postForObject(
-				eq("host/api/as/v1/engines/search-engine/documents"),
-				requestCaptor.capture(),
-				eq(SpatialViewerDatasetService.ESResponse[].class));
-		HttpEntity<?> actualEntity = assertInstanceOf(HttpEntity.class, requestCaptor.getValue());
-		assertEquals(entity.getHeaders(), actualEntity.getHeaders());
-		JsonMapper jsonMapper = JsonMapper.builder().build();
-		assertEquals(jsonMapper.readTree(expectedJson), jsonMapper.readTree((String) actualEntity.getBody()));
-	}
+    @Test
+    void flagsFilesAtTheMaxReleaseAsRecentlyReleased() throws Exception {
+        SpatialViewerFileDataset latest = file("latest", "2.00");
+        SpatialViewerFileDataset older = file("older", "1.00");
+        when(fileRepo.max()).thenReturn(new BigDecimal("2.00"));
+        when(fileRepo.findAll()).thenReturn(List.of(latest, older));
+
+        service.getSpatialViewerDataset();
+
+        verify(latest).setReleaseVersionDisplay("Recently Released - " + RELEASE_DATE);
+        verify(older, never()).setReleaseVersionDisplay(anyString());
+    }
+
+    @Test
+    void clearsReleaseDisplayWhenReleaseVersionIsNull() throws Exception {
+        SpatialViewerFileDataset noRelease = file("no-release", null);
+        SpatialViewerExternalLinkDataset linkNoRelease = link("http://no-release", null);
+        when(fileRepo.findAll()).thenReturn(List.of(noRelease));
+        when(externalLinkRepo.findAll()).thenReturn(List.of(linkNoRelease));
+
+        service.getSpatialViewerDataset();
+
+        verify(noRelease).setReleaseVersionDisplay(null);
+        verify(linkNoRelease).setReleaseVersionDisplay(null);
+    }
+
+    @Test
+    void usesTheHigherMaxAcrossFilesAndLinks() throws Exception {
+        SpatialViewerFileDataset file = file("file-1", "1.00");
+        SpatialViewerExternalLinkDataset link = link("http://link-1", "2.00");
+        when(fileRepo.max()).thenReturn(new BigDecimal("1.00"));
+        when(externalLinkRepo.max()).thenReturn(new BigDecimal("2.00"));
+        when(fileRepo.findAll()).thenReturn(List.of(file));
+        when(externalLinkRepo.findAll()).thenReturn(List.of(link));
+
+        service.getSpatialViewerDataset();
+
+        verify(link).setReleaseVersionDisplay("Recently Released - " + RELEASE_DATE);
+        verify(file, never()).setReleaseVersionDisplay(anyString());
+    }
+
+    @Test
+    void flagsBothWhenFileAndLinkMaxesAreEqual() throws Exception {
+        SpatialViewerFileDataset file = file("file-1", "3.00");
+        SpatialViewerExternalLinkDataset link = link("http://link-1", "3.00");
+        when(fileRepo.max()).thenReturn(new BigDecimal("3.00"));
+        when(externalLinkRepo.max()).thenReturn(new BigDecimal("3.00"));
+        when(fileRepo.findAll()).thenReturn(List.of(file));
+        when(externalLinkRepo.findAll()).thenReturn(List.of(link));
+
+        service.getSpatialViewerDataset();
+
+        verify(file).setReleaseVersionDisplay("Recently Released - " + RELEASE_DATE);
+        verify(link).setReleaseVersionDisplay("Recently Released - " + RELEASE_DATE);
+    }
+
+    @Test
+    void treatsMissingMaxAsZeroWhenOnlyOneRepositoryHasData() throws Exception {
+        SpatialViewerFileDataset file = file("file-1", "1.00");
+        when(fileRepo.max()).thenReturn(new BigDecimal("1.00"));
+        when(fileRepo.findAll()).thenReturn(List.of(file));
+
+        service.getSpatialViewerDataset();
+
+        verify(file).setReleaseVersionDisplay("Recently Released - " + RELEASE_DATE);
+    }
+
+    @Test
+    void deduplicatesFilesByDlFileId() throws Exception {
+        SpatialViewerFileDataset first = file("same-id", "1.00");
+        SpatialViewerFileDataset second = file("same-id", "1.00");
+        when(fileRepo.findAll()).thenReturn(List.of(first, second));
+
+        List<SpatialViewerDataset> result = service.getSpatialViewerDataset();
+
+        assertThat(result).containsExactly(second);   // last one wins
+    }
+
+    @Test
+    void deduplicatesExternalLinksByUrl() throws Exception {
+        SpatialViewerExternalLinkDataset first = link("http://same", "1.00");
+        SpatialViewerExternalLinkDataset second = link("http://same", "1.00");
+        when(externalLinkRepo.findAll()).thenReturn(List.of(first, second));
+
+        List<SpatialViewerDataset> result = service.getSpatialViewerDataset();
+
+        assertThat(result).containsExactly(second);
+    }
+
+    @Test
+    void deletesThenCreatesIndexBeforeBulkLoading() throws Exception {
+        givenDatasets(1);
+        givenBulkSucceeds();
+
+        service.loadElasticsearch();
+
+        InOrder order = inOrder(restTemplate);
+        order.verify(restTemplate).exchange(eq(DELETE_URL), eq(HttpMethod.DELETE), any(HttpEntity.class), eq(String.class));
+        order.verify(restTemplate).exchange(eq(INDEX_URL), eq(HttpMethod.PUT), any(HttpEntity.class), eq(String.class));
+        order.verify(restTemplate).postForObject(eq(BULK_URL), any(HttpEntity.class), eq(JsonNode.class));
+    }
+
+    @Test
+    void deleteRequestIsAuthenticated() throws Exception {
+        givenDatasets(1);
+        givenBulkSucceeds();
+
+        service.loadElasticsearch();
+
+        ArgumentCaptor<HttpEntity> captor = ArgumentCaptor.forClass(HttpEntity.class);
+        verify(restTemplate).exchange(eq(DELETE_URL), eq(HttpMethod.DELETE), captor.capture(), eq(String.class));
+        assertThat(captor.getValue().getHeaders().getFirst(HttpHeaders.AUTHORIZATION))
+                .isEqualTo("ApiKey " + API_KEY);
+    }
+
+    @Test
+    void createRequestSendsKeywordMappingAsJson() throws Exception {
+        givenDatasets(1);
+        givenBulkSucceeds();
+
+        service.loadElasticsearch();
+
+        ArgumentCaptor<HttpEntity> captor = ArgumentCaptor.forClass(HttpEntity.class);
+        verify(restTemplate).exchange(eq(INDEX_URL), eq(HttpMethod.PUT), captor.capture(), eq(String.class));
+        HttpEntity<?> entity = captor.getValue();
+
+        assertThat(entity.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_JSON);
+        assertThat(entity.getHeaders().getFirst(HttpHeaders.AUTHORIZATION)).isEqualTo("ApiKey " + API_KEY);
+
+        JsonNode mapping = mapper.readTree((String) entity.getBody());
+        assertThat(mapping.path("mappings").path("dynamic_templates").get(0)
+                .path("strings_as_keyword").path("mapping").path("type").asString())
+                .isEqualTo("keyword");
+    }
+
+    @Test
+    void doesNotTouchTheIndexIfLoadingDatasetsFails() throws Exception {
+        doThrow(new RuntimeException("db down")).when(service).getSpatialViewerDataset();
+
+        assertThatThrownBy(() -> service.loadElasticsearch()).hasMessage("db down");
+
+        verifyNoInteractions(restTemplate);
+    }
+
+    @Test
+    void doesNotBulkLoadIfDeleteFails() throws Exception {
+        givenDatasets(1);
+        when(restTemplate.exchange(eq(DELETE_URL), eq(HttpMethod.DELETE), any(HttpEntity.class), eq(String.class)))
+                .thenThrow(new HttpServerErrorException(HttpStatus.INTERNAL_SERVER_ERROR));
+
+        assertThatThrownBy(() -> service.loadElasticsearch()).isInstanceOf(HttpServerErrorException.class);
+
+        verify(restTemplate, never()).exchange(eq(INDEX_URL), eq(HttpMethod.PUT), any(HttpEntity.class), eq(String.class));
+        verify(restTemplate, never()).postForObject(eq(BULK_URL), any(HttpEntity.class), eq(JsonNode.class));
+    }
+
+    @Test
+    void doesNotBulkLoadIfCreateFails() throws Exception {
+        givenDatasets(1);
+        when(restTemplate.exchange(eq(DELETE_URL), eq(HttpMethod.DELETE), any(HttpEntity.class), eq(String.class)))
+                .thenReturn(ResponseEntity.ok(""));
+        when(restTemplate.exchange(eq(INDEX_URL), eq(HttpMethod.PUT), any(HttpEntity.class), eq(String.class)))
+                .thenThrow(new HttpServerErrorException(HttpStatus.INTERNAL_SERVER_ERROR));
+
+        assertThatThrownBy(() -> service.loadElasticsearch()).isInstanceOf(HttpServerErrorException.class);
+
+        verify(restTemplate, never()).postForObject(eq(BULK_URL), any(HttpEntity.class), eq(JsonNode.class));
+    }
+
+    @Test
+    void bulkBodyIsNdjsonWithAnActionLinePerDocument() throws Exception {
+        givenDatasets(3);
+        givenBulkSucceeds();
+
+        service.loadElasticsearch();
+
+        ArgumentCaptor<HttpEntity> captor = ArgumentCaptor.forClass(HttpEntity.class);
+        verify(restTemplate).postForObject(eq(BULK_URL), captor.capture(), eq(JsonNode.class));
+        HttpEntity<?> entity = captor.getValue();
+
+        assertThat(entity.getHeaders().getContentType())
+                .isEqualTo(MediaType.parseMediaType("application/x-ndjson"));
+        assertThat(entity.getHeaders().getFirst(HttpHeaders.AUTHORIZATION)).isEqualTo("ApiKey " + API_KEY);
+
+        String body = (String) entity.getBody();
+        assertThat(body).endsWith("\n");
+
+        String[] lines = body.split("\n");
+        assertThat(lines).hasSize(6);
+
+        Set<String> ids = new HashSet<>();
+        for (int i = 0; i < lines.length; i += 2) {
+            JsonNode action = mapper.readTree(lines[i]);
+            assertThat(action.path("index").path("_index").asString()).isEqualTo(INDEX);
+            String id = action.path("index").path("_id").asString();
+            assertThat(id).isNotBlank();
+            ids.add(id);
+            assertThat(mapper.readTree(lines[i + 1]).isObject()).isTrue();
+        }
+        assertThat(ids).hasSize(3);
+    }
+
+    @Test
+    void splitsLargeLoadsIntoBatchesOf500() throws Exception {
+        givenDatasets(1200);
+        givenBulkSucceeds();
+
+        SpatialViewerDatasetService.LoadResult result = service.loadElasticsearch();
+
+        ArgumentCaptor<HttpEntity> captor = ArgumentCaptor.forClass(HttpEntity.class);
+        verify(restTemplate, times(3)).postForObject(eq(BULK_URL), captor.capture(), eq(JsonNode.class));
+
+        List<Integer> docsPerBatch = new ArrayList<>();
+        for (HttpEntity<?> entity : captor.getAllValues()) {
+            docsPerBatch.add(((String) entity.getBody()).split("\n").length / 2);
+        }
+        assertThat(docsPerBatch).containsExactly(500, 500, 200);
+        assertThat(result.indexed()).isEqualTo(1200);
+    }
+
+    @Test
+    void countsEveryIndexedDocument() throws Exception {
+        givenDatasets(5);
+        givenBulkSucceeds();
+
+        SpatialViewerDatasetService.LoadResult result = service.loadElasticsearch();
+
+        assertThat(result.indexed()).isEqualTo(5);
+        assertThat(result.failed()).isZero();
+        assertThat(result.errors()).isEmpty();
+    }
+
+    @Test
+    void reportsPartialFailuresWithTheirReason() throws Exception {
+        givenDatasets(2);
+        JsonNode response = mapper.readTree("""
+            {
+              "errors": true,
+              "items": [
+                { "index": { "_id": "good-id", "status": 201 } },
+                { "index": { "_id": "bad-id", "status": 400,
+                             "error": { "type": "mapper_parsing_exception",
+                                        "reason": "failed to parse field" } } }
+              ]
+            }""");
+        when(restTemplate.postForObject(eq(BULK_URL), any(HttpEntity.class), eq(JsonNode.class)))
+                .thenReturn(response);
+
+        SpatialViewerDatasetService.LoadResult result = service.loadElasticsearch();
+
+        assertThat(result.indexed()).isEqualTo(1);
+        assertThat(result.failed()).isEqualTo(1);
+        assertThat(result.errors()).containsExactly("bad-id: failed to parse field");
+    }
+
+    @Test
+    void emptyDatasetRecreatesIndexButSendsNoBulkRequest() throws Exception {
+        givenDatasets(0);
+
+        SpatialViewerDatasetService.LoadResult result = service.loadElasticsearch();
+
+        verify(restTemplate).exchange(eq(DELETE_URL), eq(HttpMethod.DELETE), any(HttpEntity.class), eq(String.class));
+        verify(restTemplate).exchange(eq(INDEX_URL), eq(HttpMethod.PUT), any(HttpEntity.class), eq(String.class));
+        verify(restTemplate, never()).postForObject(eq(BULK_URL), any(HttpEntity.class), eq(JsonNode.class));
+        assertThat(result.indexed()).isZero();
+        assertThat(result.failed()).isZero();
+    }
+
+    private SpatialViewerFileDataset file(String dlFileId, String releaseVersion) {
+        SpatialViewerFileDataset file = mock(SpatialViewerFileDataset.class);
+        when(file.getDlFileId()).thenReturn(dlFileId);
+        when(file.getReleaseVersion()).thenReturn(releaseVersion == null ? null : new BigDecimal(releaseVersion));
+        return file;
+    }
+
+    private SpatialViewerExternalLinkDataset link(String externalLink, String releaseVersion) {
+        SpatialViewerExternalLinkDataset link = mock(SpatialViewerExternalLinkDataset.class);
+        when(link.getExternalLink()).thenReturn(externalLink);
+        when(link.getReleaseVersion()).thenReturn(releaseVersion == null ? null : new BigDecimal(releaseVersion));
+        return link;
+    }
+
+    private void givenDatasets(int count) throws Exception {
+        List<SpatialViewerDataset> datasets = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            SpatialViewerFileDataset dataset = new SpatialViewerFileDataset();
+            dataset.setRedcapId(String.valueOf(i + 1));
+            datasets.add(dataset);
+        }
+        doReturn(datasets).when(service).getSpatialViewerDataset();
+    }
+
+    private void givenBulkSucceeds() {
+        lenient().when(restTemplate.postForObject(eq(BULK_URL), any(HttpEntity.class), eq(JsonNode.class)))
+                .thenAnswer(invocation -> {
+                    HttpEntity<?> entity = invocation.getArgument(1);
+                    int docs = ((String) entity.getBody()).split("\n").length / 2;
+                    StringBuilder items = new StringBuilder();
+                    for (int i = 0; i < docs; i++) {
+                        if (i > 0) items.append(',');
+                        items.append("{\"index\":{\"_id\":\"id-").append(i).append("\",\"status\":201}}");
+                    }
+                    return mapper.readTree("{\"errors\":false,\"items\":[" + items + "]}");
+                });
+    }
 }
